@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.3.5] - 2026-12-18
+
+No tool or API changes. Same runtime support. The version skips 1.3.1 to 1.3.4 because the repository already has tags with those names from before the fork.
+
+### Fixed
+
+- HTTP mode (`MCP_TRANSPORT=http`): the server now shuts down cleanly on SIGTERM and SIGINT. It stops accepting connections, closes idle keep-alive connections, lets in-flight requests finish, flushes the logger and exits 0; past 5 s it logs and exits 1. In the Docker image the server runs as PID 1, so `docker stop` used to wait out its timeout and then kill it (#16).
+
+### Security
+
+- Docker image: the production stage runs `apk upgrade`, so each build takes the current Alpine security fixes (#13), and the image ships only production dependencies, no dev tooling (#15).
+- Docker image: `main` is rebuilt weekly without the layer cache, so OS fixes reach it between pushes. Rebuilds push `:main` and a dated `:main-YYYYMMDD` and leave `sha-` tags unchanged; the Trivy scan runs on the pushed digest (#14, #17).
+- Dev dependencies: `esbuild` 0.28.2 and `tsx` 4.23.15 (GHSA-g7r4-m6w7-qqqr, a dev-server issue; not in the published package) (#12).
+
 ## [1.3.0] - 2026-11-22
 
 No tool or API changes. Drops Node 20.
