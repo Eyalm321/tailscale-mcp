@@ -8,6 +8,8 @@ COPY . .
 RUN bun run qa && bun run build
 
 FROM oven/bun:1.3.13-alpine@sha256:4de475389889577f346c636f956b42a5c31501b654664e9ae5726f94d7bb5349 AS production
+# The pinned base lags Alpine's security updates (openssl, busybox, musl, zlib); take them at build time.
+RUN apk upgrade --no-cache
 WORKDIR /app
 ENV NODE_ENV=production
 ENV MCP_TRANSPORT=http
