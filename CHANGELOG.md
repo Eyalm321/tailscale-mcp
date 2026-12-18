@@ -4,11 +4,11 @@ All notable changes to this project are documented in this file.
 
 ## [1.3.5] - 2026-12-18
 
-No tool or API changes. Same runtime support. The version skips 1.3.1 to 1.3.4 because the repository already has tags with those names from before the fork.
+No tool or API changes. Same runtime support. The version skips 1.3.1 to 1.3.4, which the upstream project this fork comes from already released.
 
 ### Fixed
 
-- HTTP mode (`MCP_TRANSPORT=http`): the server now shuts down cleanly on SIGTERM and SIGINT. It stops accepting connections, closes idle keep-alive connections, lets in-flight requests finish, flushes the logger and exits 0; past 5 s it logs and exits 1. In the Docker image the server runs as PID 1, so `docker stop` used to wait out its timeout and then kill it (#16).
+- HTTP mode (`MCP_TRANSPORT=http`): the server now shuts down cleanly on SIGTERM and SIGINT. It stops accepting connections, closes idle keep-alive connections, lets in-flight requests finish, flushes the logger and exits 0. If that takes more than 5 s (the logger flush included), or a second signal arrives, it logs and exits 1. In the Docker image the server runs as PID 1, so `docker stop` used to wait out its timeout and then kill it (#16, #19).
 
 ### Security
 
