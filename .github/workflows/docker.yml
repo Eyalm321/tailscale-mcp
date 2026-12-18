@@ -6,6 +6,10 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+  # Weekly rebuild of main so the production stage's `apk upgrade` picks up new Alpine
+  # security fixes between pushes; the Trivy scan below runs on the rebuilt image.
+  schedule:
+    - cron: "23 7 * * 1"
   workflow_dispatch:
 
 env:
@@ -132,6 +136,9 @@ jobs:
           labels: ${{ steps.docker-tags.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # A cached `apk upgrade` layer would ship the old packages, so scheduled and
+          # manual rebuilds skip the layer cache.
+          no-cache: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
       - name: Select image for scanning
         id: scan-image
