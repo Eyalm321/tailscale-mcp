@@ -146,14 +146,15 @@ export async function startHttpTransport({
   const shutdown = createHttpShutdown({ server, logger });
   // As PID 1 in a container the process ignores any signal without a handler,
   // so without these `docker stop` waits out its timeout and then kills it.
-  process.once("SIGTERM", () => void shutdown("SIGTERM"));
-  process.once("SIGINT", () => void shutdown("SIGINT"));
+  // `on`, not `once`: a repeat signal must reach shutdown(), which exits at once.
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
 }
 
 /**
  * Graceful stop for the HTTP transport: stop accepting connections, let
  * in-flight requests finish, flush the logger, exit 0. Exits 1 if that takes
- * longer than `timeoutMs`.
+ * longer than `timeoutMs`, or at once on a second signal.
  */
 export function createHttpShutdown({
   server,
@@ -167,14 +168,28 @@ export function createHttpShutdown({
   exit?: (code: number) => void;
 }): (signal: string) => Promise<void> {
   let started = false;
+  let exited = false;
+  let forced: ReturnType<typeof setTimeout> | undefined;
+  const finish = (code: number) => {
+    if (exited) return;
+    exited = true;
+    clearTimeout(forced);
+    exit(code);
+  };
   return async (signal) => {
-    if (started) return;
+    if (started) {
+      // Ctrl-C twice, or a supervisor that stopped waiting: don't make it wait.
+      logger.error("Second signal during shutdown; exiting", { signal });
+      finish(1);
+      return;
+    }
     started = true;
     logger.info("Shutting down HTTP transport", { signal });
 
-    const forced = setTimeout(() => {
+    // Armed before every step that can hang, the logger flush included.
+    forced = setTimeout(() => {
       logger.error("Shutdown timed out; exiting");
-      exit(1);
+      finish(1);
     }, timeoutMs);
     forced.unref?.();
 
@@ -182,8 +197,7 @@ export function createHttpShutdown({
       server.close(() => resolve());
       server.closeIdleConnections?.();
     });
-    clearTimeout(forced);
     await logger.close();
-    exit(0);
+    finish(0);
   };
 }

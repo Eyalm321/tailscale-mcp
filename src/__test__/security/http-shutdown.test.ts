@@ -51,19 +51,56 @@ describe("HTTP transport shutdown", () => {
     expect(codes).toEqual([0]);
   });
 
-  test("a second signal does not start a second shutdown", async () => {
-    const server = createServer((_req, res) => res.end("ok"));
-    await listen(server);
+  test("a second signal exits 1 at once", async () => {
+    // The handler never answers, so the first shutdown cannot finish.
+    const server = createServer(() => {});
+    const url = await listen(server);
+    const request = new AbortController();
+    const pending = fetch(url, { signal: request.signal }).catch(
+      () => undefined,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const logger = testLogger();
     const codes: number[] = [];
     const shutdown = createHttpShutdown({
       server,
-      logger: testLogger(),
+      logger,
+      timeoutMs: 10_000,
       exit: (code) => codes.push(code),
     });
 
-    await Promise.all([shutdown("SIGTERM"), shutdown("SIGINT")]);
+    void shutdown("SIGTERM");
+    await shutdown("SIGINT");
 
-    expect(codes).toEqual([0]);
+    expect(codes).toEqual([1]);
+    expect(logger.errors).toContain("Second signal during shutdown; exiting");
+    request.abort();
+    await pending;
+    server.closeAllConnections?.();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The first shutdown finishing later does not exit a second time.
+    expect(codes).toEqual([1]);
+  });
+
+  test("the timeout also covers a logger flush that hangs", async () => {
+    const server = createServer((_req, res) => res.end("ok"));
+    await listen(server);
+    const logger = testLogger();
+    logger.close = () => new Promise<void>(() => {});
+    const codes: number[] = [];
+    const shutdown = createHttpShutdown({
+      server,
+      logger,
+      timeoutMs: 100,
+      exit: (code) => codes.push(code),
+    });
+
+    void shutdown("SIGTERM");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(codes).toEqual([1]);
+    expect(logger.errors).toContain("Shutdown timed out; exiting");
   });
 
   test("exits 1 when in-flight requests outlast the timeout", async () => {
