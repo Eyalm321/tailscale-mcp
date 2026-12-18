@@ -61,6 +61,9 @@ jobs:
         run: |
           if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
             echo "pushed=false" >> "$GITHUB_OUTPUT"
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            # Manual rebuilds publish only from main, so they never re-push release tags.
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
           elif [ "${GITHUB_REF}" = "refs/heads/main" ] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "pushed=true" >> "$GITHUB_OUTPUT"
           else
