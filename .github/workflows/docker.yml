@@ -8,6 +8,9 @@ on:
     branches: [main]
   # Weekly rebuild of main so the production stage's `apk upgrade` picks up new Alpine
   # security fixes between pushes; the Trivy scan below runs on the rebuilt image.
+  # A rebuild pushes :main and :main-YYYYMMDD only, so each sha- tag keeps the image
+  # first built from that commit. Release tags are not rebuilt; a new release refreshes
+  # :latest and the semver tags.
   schedule:
     - cron: "23 7 * * 1"
   workflow_dispatch:
@@ -58,6 +61,9 @@ jobs:
         run: |
           if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
             echo "pushed=false" >> "$GITHUB_OUTPUT"
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            # Manual rebuilds publish only from main, so they never re-push release tags.
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
           elif [ "${GITHUB_REF}" = "refs/heads/main" ] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "pushed=true" >> "$GITHUB_OUTPUT"
           else
@@ -90,7 +96,8 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
-            type=sha
+            type=sha,enable=${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}
+            type=raw,value=main-{{date 'YYYYMMDD'}},enable=${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
 
       - name: Extract Docker Hub metadata
@@ -105,7 +112,8 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
-            type=sha
+            type=sha,enable=${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}
+            type=raw,value=main-{{date 'YYYYMMDD'}},enable=${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
 
       - name: Prepare Docker tags
@@ -127,6 +135,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Build Docker image
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -143,12 +152,8 @@ jobs:
       - name: Select image for scanning
         id: scan-image
         if: steps.publish.outputs.pushed == 'true'
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "image=${{ steps.image.outputs.ghcr }}:${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          else
-            echo "image=${{ steps.image.outputs.ghcr }}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-          fi
+        # Scan by digest: it names exactly the image this run pushed, whatever tags it got.
+        run: echo "image=${{ steps.image.outputs.ghcr }}@${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
 
   security-scan:
     name: Security Scan
