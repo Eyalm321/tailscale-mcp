@@ -7,6 +7,13 @@ FROM deps AS build
 COPY . .
 RUN bun run qa && bun run build
 
+# The bundle keeps every runtime dependency external (esbuild.config.js), so the image
+# needs only the production ones; dev tooling stays out of the shipped stage.
+FROM oven/bun:1.3.13-alpine@sha256:4de475389889577f346c636f956b42a5c31501b654664e9ae5726f94d7bb5349 AS prod-deps
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production
+
 FROM oven/bun:1.3.13-alpine@sha256:4de475389889577f346c636f956b42a5c31501b654664e9ae5726f94d7bb5349 AS production
 # The pinned base lags Alpine's security updates (openssl, busybox, musl, zlib); take them at build time.
 RUN apk upgrade --no-cache
@@ -17,7 +24,7 @@ ENV MCP_HTTP_BIND_HOST=127.0.0.1
 ENV MCP_HTTP_PORT=3000
 
 COPY --from=build /app/dist ./dist
-COPY --from=deps /app/node_modules ./node_modules
+COPY --from=prod-deps /app/node_modules ./node_modules
 COPY package.json README.md LICENSE ./
 
 USER bun
