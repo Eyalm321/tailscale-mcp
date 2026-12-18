@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import express, { type ErrorRequestHandler, type Express } from "express";
@@ -127,8 +128,8 @@ export async function startHttpTransport({
   const tailscale = await TailscaleService.create({ config, logger });
   const app = createHttpApp({ config, logger, tailscale });
 
-  await new Promise<void>((resolve, reject) => {
-    const server = app.listen(
+  const server = await new Promise<Server>((resolve, reject) => {
+    const listening = app.listen(
       config.MCP_HTTP_PORT,
       config.MCP_HTTP_BIND_HOST,
       () => {
@@ -136,9 +137,53 @@ export async function startHttpTransport({
           host: config.MCP_HTTP_BIND_HOST,
           port: config.MCP_HTTP_PORT,
         });
-        resolve();
+        resolve(listening);
       },
     );
-    server.on("error", reject);
+    listening.on("error", reject);
   });
+
+  const shutdown = createHttpShutdown({ server, logger });
+  // As PID 1 in a container the process ignores any signal without a handler,
+  // so without these `docker stop` waits out its timeout and then kills it.
+  process.once("SIGTERM", () => void shutdown("SIGTERM"));
+  process.once("SIGINT", () => void shutdown("SIGINT"));
+}
+
+/**
+ * Graceful stop for the HTTP transport: stop accepting connections, let
+ * in-flight requests finish, flush the logger, exit 0. Exits 1 if that takes
+ * longer than `timeoutMs`.
+ */
+export function createHttpShutdown({
+  server,
+  logger,
+  timeoutMs = 5000,
+  exit = (code: number) => process.exit(code),
+}: {
+  server: Server;
+  logger: AppLogger;
+  timeoutMs?: number;
+  exit?: (code: number) => void;
+}): (signal: string) => Promise<void> {
+  let started = false;
+  return async (signal) => {
+    if (started) return;
+    started = true;
+    logger.info("Shutting down HTTP transport", { signal });
+
+    const forced = setTimeout(() => {
+      logger.error("Shutdown timed out; exiting");
+      exit(1);
+    }, timeoutMs);
+    forced.unref?.();
+
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeIdleConnections?.();
+    });
+    clearTimeout(forced);
+    await logger.close();
+    exit(0);
+  };
 }
